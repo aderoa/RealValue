@@ -545,6 +545,7 @@ function parseCSV(text) {
 function processData(rows, contractRows, defenseMapInput) {
   const dataRows = rows.slice(1);
   let roster = []; const historical = [];
+  const liveCur = [];   // Sheet3 L:O, the live current-season block (see below)
   let todayStr = null;
   const shootingMap = {};
   const expMap = {};
@@ -624,11 +625,42 @@ function processData(rows, contractRows, defenseMapInput) {
       const g = parseInt(row[9]) || 0;
       if (g > 0) historical.push({ year: row[6], player: row[7], totalRat: parseFloat(row[8].replace(/,/g,'')) || 0, games: g });
     }
-    // Shooting penalty (col 12=player, col 17=shooting, 2025-26 block)
+    // The live current-season block, L:O (col 12=player, 13=total rating,
+    // 14=games). It updates every day; its season label in col L still reads
+    // 2025-26 and is ignored. See THE LIVE CURRENT SEASON below.
+    if (row[12] && row[14]) {
+      const g = parseInt(row[14]) || 0;
+      if (g > 0) liveCur.push({ player: row[12].trim(), totalRat: parseFloat(String(row[13]).replace(/,/g,'')) || 0, games: g });
+    }
+    // Shooting penalty (col 12=player, col 17=shooting) -- same live block
     if (row[12] && row[17]) {
       const sv = parseFloat(row[17]);
       if (!isNaN(sv) && sv > 0) shootingMap[row[12].trim()] = sv;
     }
+  }
+
+  // THE LIVE CURRENT SEASON.
+  //
+  // G:J's block for the season under way is a copy taken once (2026-27 froze
+  // at 3 games on opening week), while L:O carries the same season and updates
+  // every day. So L:O stands in for G:J's rows of the season TODAY falls in
+  // (col S, seasons run 1 September to 31 August) -- but only once G:J has
+  // started that season, and only when L:O is at least as far along. Until
+  // then L:O still holds the season before, which G:J already has in full.
+  const tParts = String(todayStr || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  const tY = tParts ? +tParts[3] : new Date().getFullYear();
+  const tM = tParts ? +tParts[1] : new Date().getMonth() + 1;
+  const liveYear = (tM >= 9 ? tY : tY - 1) + '-' + String((tM >= 9 ? tY : tY - 1) + 1).slice(2);
+  const gjMax = historical.reduce((m, h) => h.year === liveYear ? Math.max(m, h.games) : m, 0);
+  const liveMax = liveCur.reduce((m, h) => Math.max(m, h.games), 0);
+  if (liveCur.length && gjMax > 0 && liveMax >= gjMax) {
+    const before = historical.length;
+    for (let i = historical.length - 1; i >= 0; i--) if (historical[i].year === liveYear) historical.splice(i, 1);
+    for (const h of liveCur) historical.push({ year: liveYear, player: h.player, totalRat: h.totalRat, games: h.games });
+    console.log('[RV] ' + liveYear + ' from the live block (L:O): ' + liveCur.length + ' player(s), busiest ' +
+      liveMax + ' games, replacing ' + (before - historical.length + liveCur.length) + ' frozen row(s) (busiest ' + gjMax + ')');
+  } else if (liveCur.length) {
+    console.log('[RV] live block (L:O) not used for ' + liveYear + ': G:J busiest ' + gjMax + ', L:O busiest ' + liveMax);
   }
 
   // Deduplicate roster: traded players appear under multiple teams — keep last entry (current team)
