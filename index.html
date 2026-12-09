@@ -496,27 +496,29 @@ const RAMP_GAMES = 60;
 const RAMP_MAX_EXP = 1;
 const BASELINE_TOP = 12.0;
 
-// NBA 2025-26 salary floor (minimums) and ceiling (max) by experience
-const SAL_CAP = 154647000;
-const MIN_SAL = {0:1272870,1:2048494,2:2296274,3:2378870,4:2461463,5:2667947,6:2874436,7:3080921,8:3287409,9:3303774};
-const MIN_SAL_10 = 3634153;
+// NBA 2026-27 salary floor (minimums) and ceiling (max) by experience: the
+// cap the league set on 30 June 2026, the minimums rising with it (+6.67%),
+// two-way at half the rookie minimum
+const SAL_CAP = 164961000;
+const MIN_SAL = {0:1357763,1:2185116,2:2449421,3:2537526,4:2625627,5:2845883,6:3066143,7:3286399,8:3506659,9:3524115};
+const MIN_SAL_10 = 3876529;
 const MAX_SAL = {0:Math.round(SAL_CAP*0.25),7:Math.round(SAL_CAP*0.30),10:Math.round(SAL_CAP*0.35)};
-const TWO_WAY_SAL = 636435;
+const TWO_WAY_SAL = 678882;
 function getMinSal(exp) { if (exp <= 3) return TWO_WAY_SAL; return exp >= 10 ? MIN_SAL_10 : (MIN_SAL[exp] || MIN_SAL[0]); }
 function getMaxSal(exp) { if (exp >= 10) return MAX_SAL[10]; if (exp >= 7) return MAX_SAL[7]; return MAX_SAL[0]; }
 
 // Projected salary caps for Trade Value computation
 const CAP_PROJ = {
-  2026: 154647000,  // 2025-26 (current)
-  2027: 166000000,  // 2026-27
-  2028: 174300000,  // 2027-28
-  2029: 183015000,  // 2028-29
-  2030: 192166000,  // 2029-30
-  2031: 201774000,  // 2030-31
-  2032: 211863000,  // 2031-32
-  2033: 222456000,  // 2032-33
-  2034: 233579000,  // 2033-34
-  2035: 245258000,  // 2034-35
+  2026: 154647000,  // 2025-26 (set)
+  2027: 164961000,  // 2026-27 (set, 30 June 2026)
+  2028: 173209000,  // 2027-28 (projection, rescaled to the set 2026-27 cap)
+  2029: 181870000,  // 2028-29 (projection, rescaled to the set 2026-27 cap)
+  2030: 190963000,  // 2029-30 (projection, rescaled to the set 2026-27 cap)
+  2031: 200511000,  // 2030-31 (projection, rescaled to the set 2026-27 cap)
+  2032: 210537000,  // 2031-32 (projection, rescaled to the set 2026-27 cap)
+  2033: 221064000,  // 2032-33 (projection, rescaled to the set 2026-27 cap)
+  2034: 232117000,  // 2033-34 (projection, rescaled to the set 2026-27 cap)
+  2035: 243723000,  // 2034-35 (projection, rescaled to the set 2026-27 cap)
 };
 
 function parseCSV(text) {
