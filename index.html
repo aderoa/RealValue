@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Real Value — HoopsMatic</title>
+<!-- v2026-12-30-injury-eta: a current injury cuts value only when the player is Out and the tracker gives a return estimate (or the injury is an ACL, a tear, a fracture or surgery). -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
@@ -220,7 +221,6 @@ const DEFENSE_URL = PROXY_BASE + '/api/defense-cache'; // SC/MPG cached by defen
 // /api/defense-cache and nothing else here changes.
 const INJURY_URL = 'https://aderoa.github.io/Injuries/injuries.json';
 const INJURY_ETA_MAX_AGE_WEEKS = 56;  // an older eta cannot drive a new injury
-const INJURY_UNMAPPED_WEEKS = 2;      // a real injury the map does not know
 const INJURY_MIN_OUT_WEEKS = 0.3;     // still Out past his eta is not free
 let INJURY_FEED = null;               // player -> sorted record list
 let INJURY_REPORT = null;             // for the console
@@ -231,7 +231,41 @@ let INJURY_REPORT = null;             // for the console
 const INJ_NOT_INJURY = /g league|two.?way|not with team|personal|rest|coach|suspension/i;
 const INJ_OUT_STATUS = /^(out|doubtful|left game)$/i;
 
+// WHEN AN ABSENCE COSTS VALUE (30 Dec 2026). It used to be any Out, Doubtful or
+// Left Game: an ankle sprain with no return date was priced as two weeks out,
+// so Wembanyama and Gilgeous-Alexander lost 8% for one night on 26 December and
+// Garland went down and up 8% in two days. And an eta was read off the latest
+// record that carried one, from THAT record's date -- so Jalen Duren's "7-8
+// weeks" of 24 October, still printed on his records of 14 and 15 December,
+// started counting again when he sat out with hamstring tightness on the 18th
+// and took a quarter of his value until the 29th.
+//
+// Now the tracker's own estimate decides, and nothing else guesses:
+//   * only OUT. Doubtful, Questionable and Left Game are tonight's game, not
+//     an absence.
+//   * THE SPELL is his records since he was last Available. An eta belongs to
+//     the spell it was written in and never to a later one.
+//   * WITH AN ETA in the spell: the weeks it says, counted from the day that
+//     estimate FIRST appeared in the spell (the tracker repeats it on later
+//     records). The newest estimate wins, so "2-3 weeks" updated to "out for
+//     the season" is the season. Under INJURY_MIN_ETA_WEEKS ("Day-to-Day")
+//     it is no cut.
+//   * WITHOUT ONE: no cut, unless the injury's own words say months (an ACL,
+//     a torn Achilles, a tear, a fracture, surgery), counted from the first
+//     day of the spell. Achilles tendinitis is not one of them.
+const INJ_CUT_STATUS = /^out$/i;
+const INJ_BACK_STATUS = /^(available|probable)$/i;
+const INJURY_MIN_ETA_WEEKS = 1;
+const INJ_SERIOUS = [
+  [/\bacl\b|rupture|achilles.*(tear|torn|repair|surgery)|(tear|torn).*achilles/i, 40],
+  [/\btear\b|\btorn\b/i, 28],
+  [/fracture|surgery|repair/i, 12]
+];
+
 // ORDER MATTERS: "Right Knee ACL Repair" must read as ACL, not as repair.
+// Since 30 Dec 2026 this map prices nothing: it only names, in the console,
+// the injury texts it does not know. What costs value is INJ_SERIOUS below
+// and the tracker's eta.
 const INJ_SEVERITY = [
   [/\bacl\b|achilles|rupture/i, 40],
   [/\btear\b|\btorn\b/i, 28],
@@ -324,35 +358,57 @@ function injStateFor(name, today) {
   const last = a[a.length - 1];
   const out = { status: last.status, injury: last.injury, eta: null,
                 basis: null, weeks: 0 };
-  if (!INJ_OUT_STATUS.test(last.status)) return out;
+  if (!INJ_CUT_STATUS.test(last.status)) return out;
 
-  // The latest record may carry no injury text; carry the most recent one.
+  // The spell: everything since he was last Available.
+  let start = 0;
+  for (let i = a.length - 1; i >= 0; i--) {
+    // An "Available" the tracker wrote and took back the same day (its
+    // off-season reset does this to every long-term case) is not a return.
+    if (INJ_BACK_STATUS.test(a[i].status) &&
+        !(a[i + 1] && a[i + 1].date === a[i].date && INJ_CUT_STATUS.test(a[i + 1].status))) {
+      start = i + 1; break;
+    }
+  }
+  const WEEK = 7 * 24 * 60 * 60 * 1000;
+
+  // The latest record may carry no injury text; carry the spell's most recent.
   let text = last.injury;
-  if (!text) for (let i = a.length - 1; i >= 0; i--) { if (a[i].injury) { text = a[i].injury; break; } }
+  if (!text) for (let i = a.length - 1; i >= start; i--) { if (a[i].injury) { text = a[i].injury; break; } }
   out.injury = text;
   if (INJ_NOT_INJURY.test(text || '')) { out.basis = 'not an injury'; return out; }
 
-  // ...and often no eta either, so reach back for the most recent one and
-  // measure elapsed time from ITS date: "12 months" was said on 19 January.
-  let etaRec = null;
-  for (let i = a.length - 1; i >= 0; i--) {
-    if (a[i].eta && injEtaWeeks(a[i].eta) !== null) {
-      const ageWk = (today - new Date(a[i].date)) / (7 * 24 * 60 * 60 * 1000);
-      if (ageWk <= INJURY_ETA_MAX_AGE_WEEKS) etaRec = a[i];
-      break;
-    }
+  // The spell's newest estimate, dated the first day it was given.
+  let etaAt = -1;
+  for (let i = a.length - 1; i >= start; i--) {
+    if (a[i].eta && injEtaWeeks(a[i].eta) !== null) { etaAt = i; break; }
   }
   let total, from;
-  if (etaRec) {
-    total = injEtaWeeks(etaRec.eta); from = etaRec.date;
-    out.eta = etaRec.eta; out.basis = 'eta "' + etaRec.eta + '" from ' + etaRec.date;
+  if (etaAt >= 0) {
+    const said = String(a[etaAt].eta).toLowerCase().trim();
+    let first = etaAt;
+    for (let i = etaAt - 1; i >= start; i--) {
+      if (!a[i].eta) continue;
+      if (String(a[i].eta).toLowerCase().trim() !== said) break;
+      first = i;
+    }
+    total = injEtaWeeks(a[etaAt].eta); from = a[first].date;
+    out.eta = a[etaAt].eta;
+    if ((today - new Date(from)) / WEEK > INJURY_ETA_MAX_AGE_WEEKS) {
+      out.basis = 'eta "' + out.eta + '" from ' + from + ' is too old'; return out;
+    }
+    if (total < INJURY_MIN_ETA_WEEKS) {
+      out.basis = 'eta "' + out.eta + '": day to day, no cut'; return out;
+    }
+    out.basis = 'eta "' + out.eta + '" from ' + from;
   } else {
-    total = injTextWeeks(text); from = last.date;
-    if (total === null) { total = INJURY_UNMAPPED_WEEKS; out.basis = 'unmapped "' + text + '"'; }
-    else out.basis = 'severity "' + text + '"';
+    total = 0;
+    for (const pair of INJ_SERIOUS) if (pair[0].test(text || '')) { total = pair[1]; break; }
+    if (!total) { out.basis = 'no eta in the tracker: no cut'; return out; }
+    from = a[start] ? a[start].date : last.date;
+    out.basis = 'no eta; "' + text + '" from ' + from;
   }
-  if (total === 0) return out;
-  const elapsed = Math.max(0, (today - new Date(from)) / (7 * 24 * 60 * 60 * 1000));
+  const elapsed = Math.max(0, (today - new Date(from)) / WEEK);
   out.weeks = Math.max(INJURY_MIN_OUT_WEEKS, total - elapsed);
   return out;
 }
